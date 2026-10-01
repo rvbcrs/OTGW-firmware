@@ -10,7 +10,7 @@ Architecture Decision Records capture important architectural decisions along wi
 
 **By Topic:**
 
-- [Platform & Build System](#platform-and-build-system) (5 ADRs)
+- [Platform & Build System](#platform-and-build-system) (6 ADRs)
 - [Network & Security](#network-and-security) (7 ADRs)
 - [Memory Management](#memory-management) (13 ADRs)
 - [Integration & Communication](#integration-and-communication) (9 ADRs, plus MQTT subsection of 32)
@@ -53,6 +53,9 @@ Counts above are advisory rather than hand-maintained; the canonical set is the 
 
 - **[ADR-128: Drop ESP8266 Support from the 2.0.0 Line (Supersedes ADR-082)](ADR-128-drop-esp8266-support-from-2-0-0.md)** 🆕  
   Accepted (2026-06-12). Drops ESP8266 support from the 2.0.0 line so it targets ESP32-S3 only; supersedes ADR-082. Unblocks the FreeRTOS + async concurrency model (ADR-123).
+
+- **[ADR-180: Add a local ESP32-S2 Classic target without changing the PIC protocol](ADR-180-local-esp32-s2-classic-target.md)** *(Proposed)*
+  Scoped local amendment to ADR-128 for the installed S2 Mini with PIC; reuses the Classic path, excludes BLE and leaves physical validation and upstream acceptance pending.
 
 ### Network and Security
 

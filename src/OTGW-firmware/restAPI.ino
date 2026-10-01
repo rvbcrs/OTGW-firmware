@@ -3274,11 +3274,8 @@ void sendDeviceInfoV2()
     je.field(F("internal_free"),  (int32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     je.field(F("internal_maxblk"),(int32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     {
-      const uint32_t flashMB = ESP.getFlashChipSize() / (1024UL * 1024UL);
-      const uint32_t psramMB = ESP.getPsramSize()    / (1024UL * 1024UL);
       char chipEst[32];
-      if (psramMB > 0) snprintf_P(chipEst, sizeof(chipEst), PSTR("ESP32-S3FH%luR%lu"), (unsigned long)flashMB, (unsigned long)psramMB);
-      else             snprintf_P(chipEst, sizeof(chipEst), PSTR("ESP32-S3FN%lu"),     (unsigned long)flashMB);
+      platformChipModelEstimate(chipEst, sizeof(chipEst));
       je.field(F("chip_model_est"), chipEst);
     }
     je.field(F("hd_fragmentation_pct"), snap->fragPct);

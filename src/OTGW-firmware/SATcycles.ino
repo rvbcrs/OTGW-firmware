@@ -44,7 +44,9 @@ static uint8_t  _hourCycleCount = 0;  // valid entries (0..SAT_MAX_CYCLES_PER_HO
 // (the size in boards.h, the record struct in SATtypes.h).
 static const uint32_t SAT_WIN4H_SPAN_MS = 4UL * 3600UL * 1000UL; // 4 hours in ms
 
+#if !HAS_PSRAM_BUFFERS
 static SATWindowRecord _win4h[SAT_WIN4H_SIZE];
+#endif
 static SAT_RING_IDX_T  _win4hHead  = 0;   // next write position
 static SAT_RING_IDX_T  _win4hCount = 0;   // valid entries (0..SAT_WIN4H_SIZE)
 
@@ -55,7 +57,7 @@ static SAT_RING_IDX_T  _win4hCount = 0;   // valid entries (0..SAT_WIN4H_SIZE)
 // counts/sums only. Duty and the overshoot/underheat/long-cycle fractions are exact
 // from these sums; per-cycle percentiles and the true median-on-duration are DROPPED
 // (documented reduction — the 4h window still carries full-depth percentiles).
-// Cost: SAT_DAILY_BUCKETS * sizeof(SATDailyBucket) = 24 * 20 = 480 bytes static DRAM.
+// Cost: SAT_DAILY_BUCKETS * sizeof(SATDailyBucket) = 24 * 20 = 480 bytes.
 static const uint32_t SAT_DAILY_BUCKET_MS = 3600UL * 1000UL; // 1-hour bucket granularity
 static const uint8_t  SAT_DAILY_BUCKETS   = 24;              // 24 buckets => 24h rolling window
 static const float    SAT_LONG_CYCLE_SEC  = 600.0f;         // >= this on-time counts as a "long" cycle (Python TARGET_MIN_ON_TIME_SECONDS)
@@ -69,7 +71,9 @@ struct SATDailyBucket {
   uint32_t sumOnMs;      // total flame-on ms
   uint32_t sumOffMs;     // total flame-off ms (for duty)
 };
+#if !HAS_PSRAM_BUFFERS
 static SATDailyBucket _daily[SAT_DAILY_BUCKETS];
+#endif
 static uint8_t        _dailyHead  = 0;   // next write position
 static uint8_t        _dailyCount = 0;   // valid buckets (0..SAT_DAILY_BUCKETS)
 
@@ -89,14 +93,18 @@ static uint16_t _cycle_deltasamples   = 0;
 
 // --- Per-cycle flow temperature sample buffer (Task #225, p90/p10 classifier) ---
 // SAT_FLOW_SAMPLE_SIZE is board-defined in boards.h (64 on ESP8266, 256 on ESP32).
+#if !HAS_PSRAM_BUFFERS
 static float    _flow_samples[SAT_FLOW_SAMPLE_SIZE];
+#endif
 static SAT_RING_IDX_T _flow_sampleHead  = 0;  // next write position (ring)
 static SAT_RING_IDX_T _flow_sampleCount = 0;  // valid sample count (0..SAT_FLOW_SAMPLE_SIZE)
 
 // --- Tail ring buffer for end-of-cycle 180s classification window ---
 // Sampled at 1Hz for a true time-based window, independent of loop rate.
 // SAT_TAIL_SAMPLE_SIZE is board-defined in boards.h (64 on ESP8266, 180 on ESP32).
+#if !HAS_PSRAM_BUFFERS
 static float    _tail_samples[SAT_TAIL_SAMPLE_SIZE];
+#endif
 static uint8_t  _tail_sampleHead  = 0;
 static uint8_t  _tail_sampleCount = 0;
 static uint32_t _tail_lastSampleMs = 0;
@@ -151,7 +159,9 @@ struct SATCycleRecord {
   float         fFlowSetpointError;  // max(flow - setpoint) during cycle
 };
 
+#if !HAS_PSRAM_BUFFERS
 static SATCycleRecord _cycleHistory[SAT_CYCLE_HISTORY_SIZE];
+#endif
 static uint8_t        _cycleHistoryIdx = 0;
 static uint8_t        _cycleHistoryCount = 0;
 
@@ -167,16 +177,53 @@ static const char SAT_HCR_FILE_OLD[] PROGMEM = "/sat_hcr.json";
 static const char SAT_HCR_FILE[]     PROGMEM = "/sat/sat_hcr.json";
 
 // Ring buffer of daily median errors (oldest → newest)
+#if !HAS_PSRAM_BUFFERS
 static float    _hcr_dailyMedian[HCR_DAYS]; // raw daily medians
+#endif
 static uint8_t  _hcr_head   = 0;            // next write position (HCR_DAYS <= 30, fits uint8)
 static uint8_t  _hcr_count  = 0;            // valid entries (0..HCR_DAYS)
 
 // Intra-day sample accumulator: collect (room - target) readings until midnight.
 // ESP8266: 96 samples at 15-min intervals = one day. ESP32: 1440 samples at 1-min intervals.
+#if !HAS_PSRAM_BUFFERS
 static float    _hcr_samples[HCR_INTRADAY_SIZE];
+#endif
 static SAT_RING_IDX_T _hcr_sHead    = 0;    // next write position
 static SAT_RING_IDX_T _hcr_sCount   = 0;    // valid samples
 static uint32_t _hcr_lastDayNum = 0;        // last calendar day that was committed (time/86400)
+
+#if HAS_PSRAM_BUFFERS
+struct SATCycleBuffers {
+  SATWindowRecord win4h[SAT_WIN4H_SIZE];
+  float flowSamples[SAT_FLOW_SAMPLE_SIZE];
+  float tailSamples[SAT_TAIL_SAMPLE_SIZE];
+  SATDailyBucket daily[SAT_DAILY_BUCKETS];
+  SATCycleRecord cycleHistory[SAT_CYCLE_HISTORY_SIZE];
+  float hcrDailyMedian[HCR_DAYS];
+  float hcrSamples[HCR_INTRADAY_SIZE];
+  float hcrSorted[HCR_INTRADAY_SIZE];
+  float deltas[SAT_WIN4H_SIZE];
+  char hcrLoadBuffer[960];
+};
+
+static SATCycleBuffers& satCycleBuffers();
+static SATCycleBuffers& satCycleBuffers()
+{
+  // First access occurs after Arduino has initialized PSRAM, including requests
+  // arriving before initSAT(). Keep full array types for the existing sizeof calls.
+  static SATCycleBuffers* buffers = static_cast<SATCycleBuffers*>(
+      platformExternalRamCalloc(sizeof(SATCycleBuffers)));
+  return *buffers;
+}
+
+#define _win4h           (satCycleBuffers().win4h)
+#define _flow_samples    (satCycleBuffers().flowSamples)
+#define _tail_samples    (satCycleBuffers().tailSamples)
+#define _daily           (satCycleBuffers().daily)
+#define _cycleHistory    (satCycleBuffers().cycleHistory)
+#define _hcr_dailyMedian (satCycleBuffers().hcrDailyMedian)
+#define _hcr_samples     (satCycleBuffers().hcrSamples)
+#endif
 
 //--- Forward declarations for HCR functions ---
 static float _hcrIntraMedian();
@@ -316,9 +363,13 @@ void satGetWindow4hStats()
   uint16_t nValid       = 0;
 
   // Collect per-cycle flow-return deltas into a scratch array for percentile sort.
-  // static: avoids 1440 bytes on the ESP32 stack (SAT_WIN4H_SIZE=360 on ESP32).
-  // Safe: satUpdate4hWindow() is only ever called from the main loop, never re-entrant.
+  // Persistent scratch avoids 1440 bytes on the ESP32 stack (SAT_WIN4H_SIZE=360).
+  // Safe: satGetWindow4hStats() is only called from the main loop, never re-entrant.
+#if HAS_PSRAM_BUFFERS
+  float (&deltas)[SAT_WIN4H_SIZE] = satCycleBuffers().deltas;
+#else
   static float deltas[SAT_WIN4H_SIZE];
+#endif
   uint16_t nDeltas = 0;
 
   for (uint16_t i = 0; i < _win4hCount; i++) {
@@ -1057,12 +1108,16 @@ uint32_t satCycleGetPhaseDurationSec()
 //     survives reboots.
 
 //--- Compute median of the intra-day sample buffer (insertion-sort on local copy) ---
-// sorted[] is static to avoid a large stack frame: on ESP32 HCR_INTRADAY_SIZE=1440 (5760 bytes).
-// This function runs once per day and is not re-entrant, so static is safe.
+// Persistent scratch avoids a large stack frame: HCR_INTRADAY_SIZE=1440 is 5760 bytes.
+// This function runs once per day and is not re-entrant.
 static float _hcrIntraMedian()
 {
   if (_hcr_sCount == 0) return 0.0f;
+#if HAS_PSRAM_BUFFERS
+  float (&sorted)[HCR_INTRADAY_SIZE] = satCycleBuffers().hcrSorted;
+#else
   static float sorted[HCR_INTRADAY_SIZE];
+#endif
   uint16_t n = _hcr_sCount;
   for (uint16_t i = 0; i < n; i++) {
     uint16_t src = (_hcr_sHead + HCR_INTRADAY_SIZE - n + i) % HCR_INTRADAY_SIZE;
@@ -1122,8 +1177,12 @@ void satHCRLoadState()
   File f = LittleFS.open(FPSTR(SAT_HCR_FILE), "r");
   if (!f) return;
   // File now includes intraday samples; max size on ESP8266 ~878 bytes.
-  // Static buffer: persists in BSS, not re-entrant, called once at boot.
+  // Persistent scratch, not re-entrant, called once at boot.
+#if HAS_PSRAM_BUFFERS
+  char (&buf)[960] = satCycleBuffers().hcrLoadBuffer;
+#else
   static char buf[960];
+#endif
   size_t len = f.readBytes(buf, sizeof(buf) - 1);
   buf[len] = 0;
   f.close();
@@ -1284,4 +1343,3 @@ void satFlushCycleWindow()
   _win4hCount = 0;
   SATDebugTln(F("SAT: cycle window flushed"));
 }
-

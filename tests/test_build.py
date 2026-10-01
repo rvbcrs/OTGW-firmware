@@ -14,10 +14,13 @@ Run: python tests/test_build.py
 """
 
 import io
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -162,6 +165,107 @@ class TestArtifactVerificationFailFast(unittest.TestCase):
                 "build_firmware_pio must exit 2 when pio returns success "
                 "without producing firmware.bin",
             )
+
+
+class TestEsp32S2Target(unittest.TestCase):
+    """S2 packaging uses its own chip, boot address, and explicit USB port."""
+
+    @classmethod
+    def setUpClass(cls):
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        import build
+        cls.build = build
+
+    def test_s2_is_opt_in_and_requires_platformio(self):
+        self.assertEqual(self.build.DEFAULT_TARGETS,
+                         ("esp32", "esp32-classic", "esp32-combo"))
+        self.assertEqual(self.build.PIO_ENV_MAP["esp32-s2-classic"], "esp32-s2-classic")
+        result = subprocess.run(
+            [sys.executable, str(BUILD_PY), "--target", "esp32-s2-classic", "--arduino-cli"],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("requires the PlatformIO backend", result.stderr)
+
+    def test_merged_image_and_distribution_keep_target_chip_and_offsets(self):
+        for target, chip, offset in (("esp32-s2-classic", "esp32s2", "0x1000"),
+                                     ("esp32-classic", "esp32s3", "0x0")):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                project = Path(tmp)
+                output = project / "build"
+                output.mkdir()
+                pio = project / ".pio" / "build" / target
+                pio.mkdir(parents=True)
+                for name in ("bootloader.bin", "partitions.bin"):
+                    (pio / name).write_bytes(b"test")
+                framework = project / "pio-core" / "packages" / "framework-arduinoespressif32"
+                framework.mkdir(parents=True)
+                (framework / "boot_app0.bin").write_bytes(b"test")
+                for suffix in ("ino.bin", "littlefs.bin"):
+                    (output / f"OTGW-firmware-{target}-test.{suffix}").write_bytes(b"test")
+                for name in ("flash_otgw.sh", "flash_otgw.bat"):
+                    shutil.copyfile(REPO_ROOT / name, project / name)
+
+                def merge(cmd, **kwargs):
+                    Path(cmd[cmd.index("-o") + 1]).write_bytes(b"merged")
+
+                with mock.patch.dict(os.environ, {"PLATFORMIO_CORE_DIR": str(project / "pio-core")}), \
+                        mock.patch.object(self.build.config, "TEMP_DIR", project / "temp"), \
+                        mock.patch.object(self.build, "run_command", side_effect=merge) as run:
+                    merged = self.build.create_merged_binary(project, "test", target)
+                self.assertTrue(merged.is_file())
+                cmd = run.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("--chip") + 1], chip)
+                self.assertEqual(cmd[cmd.index(str(pio / "bootloader.bin")) - 1], offset)
+                if offset == "0x1000":
+                    self.assertEqual(cmd[cmd.index("--target-offset") + 1], offset)
+                else:
+                    self.assertNotIn("--target-offset", cmd)
+                for flag, value in (("--flash_mode", "dio"), ("--flash_freq", "80m"),
+                                    ("--flash_size", "4MB")):
+                    self.assertEqual(cmd[cmd.index(flag) + 1], value)
+                archive = self.build.create_distribution_zip(project, "test", target)
+                with zipfile.ZipFile(archive) as release:
+                    self.assertEqual(release.read(merged.name), b"merged")
+                    self.assertIn(f"offset {offset}", release.read("README.txt").decode())
+                    self.assertIn(f"offset {offset}", release.read("README_NL.txt").decode())
+                    self.assertIn(b'write_flash -z -e "$MERGED_OFFSET"', release.read("flash_otgw.sh"))
+                    self.assertIn(b"write_flash -z -e %MERGED_OFFSET%", release.read("flash_otgw.bat"))
+
+    @unittest.skipUnless(shutil.which("bash"), "requires bash")
+    def test_flash_helper_selects_s2_without_flashing_hardware(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            shutil.copyfile(REPO_ROOT / "flash_otgw.sh", project / "flash_otgw.sh")
+            tool = project / "tools" / "esptool" / "esptool"
+            tool.parent.mkdir(parents=True)
+            tool.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "$OTGW_FLASH_TEST_LOG"\n')
+            tool.chmod(0o755)
+            trace = project / "arguments.txt"
+            for target, chip, offset in (("esp32-s2-classic", "esp32s2", "0x1000"),
+                                         ("esp32-classic", "esp32s3", "0x0")):
+                with self.subTest(target=target):
+                    image = project / f"OTGW-firmware-{target}-test-merged-full.bin"
+                    image.write_bytes(b"test")
+                    command = ["bash", str(project / "flash_otgw.sh"), "--bin", str(image)]
+                    env = {**os.environ, "OTGW_FLASH_TEST_LOG": str(trace)}
+                    if chip == "esp32s2":
+                        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("requires --port", result.stderr)
+                        self.assertFalse(trace.exists())
+                        command.extend(["--port", "/dev/otgw-test"])
+                    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    args = trace.read_text().splitlines()
+                    self.assertEqual(args[args.index("--chip") + 1], chip)
+                    self.assertEqual(args[args.index("-e") + 1], offset)
+                    if chip == "esp32s2":
+                        self.assertEqual(args[args.index("--port") + 1], "/dev/otgw-test")
+                        self.assertNotIn("--port-filter", args)
+                    else:
+                        self.assertIn("pid=0x1001", args)
 
 
 if __name__ == "__main__":

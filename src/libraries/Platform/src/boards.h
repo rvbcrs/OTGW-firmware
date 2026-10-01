@@ -16,6 +16,8 @@
 #ifndef BOARDS_H
 #define BOARDS_H
 
+#include <sdkconfig.h>  // SoC selection must also work before Arduino.h is included.
+
 // ---- Board selection ------------------------------------------------------
 // Build flags should define exactly one BOARD_* macro, e.g.:
 //   -DBOARD_NODOSHOP_ESP32          (Nodoshop OTGW32 with ESP32-S3, OTDirect)
@@ -134,7 +136,7 @@ typedef uint16_t SAT_RING_IDX_T;
 // ---------------------------------------------------------------------------
 #elif defined(BOARD_NODOSHOP_ESP32_CLASSIC)
 // ---------------------------------------------------------------------------
-// OTGW Classic PCB with a LOLIN S3 Mini (ESP32-S3) in the D1-mini socket.
+// OTGW Classic PCB with a LOLIN S3 or S2 Mini in the D1-mini socket.
 //
 // Same Nodoshop Classic hardware as the ESP8266 board above — PIC gateway,
 // 0x26 I2C watchdog, optional I2C OLED — but with an S3 Mini instead of a
@@ -156,6 +158,22 @@ typedef uint16_t SAT_RING_IDX_T;
 // This is a fixed, compile-time board: HAS_PIC=1, no OTDirect, no runtime
 // hardware detection (supersedes the ADR-125 combo experiment).
 
+#if CONFIG_IDF_TARGET_ESP32S2
+// S2 outer-row socket mapping from the WEMOS S2 Mini v1.0.0 schematic.
+// UART0 is explicitly routed to 37/39; USB D-/D+ remain on 19/20.
+// See docs/hardware/esp32-s2-classic.md for sources and physical checks.
+#define PIN_I2C_SCL       35   // D1 hole
+#define PIN_I2C_SDA       33   // D2 hole
+#define PIN_BUTTON        18   // D3 hole (active LOW)
+#define PIN_PIC_RST       7    // D5 hole
+#define PIN_LED1          16   // D4 hole (active LOW)
+#define PIN_LED2          5    // D0 hole (active LOW)
+#define PIN_PIC_RX        37   // RX hole (ESP RX <- PIC TX)
+#define PIN_PIC_TX        39   // TX hole (ESP TX -> PIC RX)
+#define HAS_SAT_BLE       0    // ESP32-S2 has no Bluetooth radio
+#define HAS_PSRAM_BUFFERS 1    // Large history/HTTP buffers exceed S2 static DRAM
+#define BOARD_NAME        "Nodoshop OTGW Classic (ESP32-S2)"
+#else
 #define PIN_I2C_SCL       36   // D1 hole
 #define PIN_I2C_SDA       35   // D2 hole
 #define PIN_BUTTON        18   // D3 hole (active LOW)
@@ -164,6 +182,9 @@ typedef uint16_t SAT_RING_IDX_T;
 #define PIN_LED2          4    // D0 hole (active LOW)
 #define PIN_PIC_RX        44   // RX hole (ESP RX <- PIC TX)
 #define PIN_PIC_TX        43   // TX hole (ESP TX -> PIC RX)
+#define HAS_SAT_BLE       1    // S3 BLE radio present (SATble room sensors)
+#define BOARD_NAME        "Nodoshop OTGW Classic (ESP32-S3)"
+#endif
 
 // Feature flags — Classic gateway capabilities on an S3 Mini
 #define HAS_PIC           1    // PIC microcontroller drives the OT bus
@@ -174,11 +195,9 @@ typedef uint16_t SAT_RING_IDX_T;
 // SAT runs fine on the S3 (RAM/BLE present); boiler control goes via the PIC
 // command queue, which SAT already uses on this hardware class.
 #define HAS_SAT              1
-#define HAS_SAT_BLE          1  // S3 BLE radio present (SATble room sensors)
 #define HAS_WEATHER_FORECAST 1  // S3 RAM budget allows the hourly forecast arrays
 #define HAS_REST_TX_COALESCING 1  // same sync-WebServer stall as OTGW32 (TASK-743)
 #define HW_TYPE_NAME      "otgw-classic"  // Static hardware-type slug / board class (ADR-113)
-#define BOARD_NAME        "Nodoshop OTGW Classic (ESP32-S3)"  // Display string (boardName())
 #define HAS_LEDC_LED      1    // S3 ledc PWM dimming, same as OTGW32
 // LED PWM brightness (ledc, 8-bit; active-LOW LEDs use output inversion)
 #define LED_BRIGHTNESS    5
@@ -302,6 +321,10 @@ typedef uint16_t SAT_RING_IDX_T;
 // code can gate on it unconditionally.
 #ifndef HAS_RUNTIME_HW_DETECT
 #define HAS_RUNTIME_HW_DETECT 0
+#endif
+
+#ifndef HAS_PSRAM_BUFFERS
+#define HAS_PSRAM_BUFFERS 0
 #endif
 
 /***************************************************************************

@@ -1,6 +1,6 @@
 # OTGW Pinout Reference
 
-Canonical GPIO map for every supported OTGW hardware variant. Four configurations:
+Canonical GPIO map for OTGW hardware variants. Five configurations:
 
 1. **OTGW Classic (PIC)** — Wemos D1 mini (ESP8266) + PIC microcontroller.
 2. **OTGW32** — OT-Thing OTGW32 PCB, ESP32-S3, native OTDirect (no PIC).
@@ -9,6 +9,8 @@ Canonical GPIO map for every supported OTGW hardware variant. Four configuration
 4. **esp32-combo (ADR-127)** — one ESP32-S3 binary that carries the OTGW32 map
    (table 2) *and* the Classic-on-S3 map (table 3) and boot-detects which board
    it is running on. See section 4.
+5. **esp32-s2-classic (local port)** — LOLIN/WEMOS S2 Mini in the Classic
+   D1-mini socket, with PIC; see [build and verification guide](esp32-s2-classic.md).
 
 ## Sources of truth
 
@@ -18,6 +20,7 @@ Canonical GPIO map for every supported OTGW hardware variant. Four configuration
 | OTGW32 (OTDirect) | **OT-Thing OTGW32 hwdef** (`#ifdef NODO`) | `boards.h` → `BOARD_NODOSHOP_ESP32` |
 | esp32-classic | ADR-126 standalone section | `boards.h` → `BOARD_NODOSHOP_ESP32_CLASSIC` |
 | esp32-combo | ADR-127 combo delta | `boards.h` → `BOARD_NODOSHOP_ESP32_COMBO` |
+| esp32-s2-classic | Official WEMOS S2 Mini schematic | `boards.h` → Classic map with `CONFIG_IDF_TARGET_ESP32S2` |
 
 The S3 Mini / S3 Mini Pro are **pin-compatible with the Wemos D1 mini footprint**:
 a shield (or the OTGW Classic socket) drives the same physical holes, only the GPIO
@@ -205,3 +208,28 @@ diagnostic only.
 
 Historical combo rationale: `docs/hardware/combo-esp32-s3-pinout.md`,
 ADR-125 → ADR-126 → revived as ADR-127 → S3 Mini Pro added by ADR-158.
+
+---
+
+## 5. esp32-s2-classic — S2 Mini in the Classic D1-mini socket
+
+Local fixed PIC build (`BOARD_NODOSHOP_ESP32_CLASSIC` on `esp32s2`). The S2 Mini's
+outer header positions match the D1-mini footprint, but the GPIO map differs
+from the S3 Mini. Verify the installed module and orientation against the
+[official WEMOS schematic](https://www.wemos.cc/en/latest/_static/files/sch_s2_mini_v1.0.0.pdf).
+
+| Macro | S2 GPIO | D1-mini hole | Classic signal |
+|---|---:|---|---|
+| `PIN_PIC_RST` | 7 | D5 | PIC reset |
+| `PIN_PIC_RX` | 37 | RX | ESP RX from PIC TX |
+| `PIN_PIC_TX` | 39 | TX | ESP TX to PIC RX |
+| `PIN_I2C_SCL` | 35 | D1 | I2C SCL |
+| `PIN_I2C_SDA` | 33 | D2 | I2C SDA |
+| `PIN_BUTTON` | 18 | D3 | Config button, active LOW |
+| `PIN_LED1` | 16 | D4 | LED1, active LOW |
+| `PIN_LED2` | 5 | D0 | LED2, active LOW |
+
+The PIC protocol remains unchanged; BLE is absent on the S2. Native USB CDC
+uses GPIO19/20 and TinyUSB mode 0, separate from the PIC UART. See the
+[S2 build, flash and physical verification guide](esp32-s2-classic.md) and
+[ADR-180](../adr/ADR-180-local-esp32-s2-classic-target.md).

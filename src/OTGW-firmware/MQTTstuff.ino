@@ -2308,9 +2308,26 @@ static bool publishDiscoveryJson(const char *topic,
   return true;
 }
 
-// Forward declaration — defined below (used by buildDiscoveryDeviceBlock for
-// JSON-escaping user-supplied manufacturer/model and the hostname).
-static void mqttJsonEscape(const char* src, char* dst, size_t dstSize);
+// Escape user-supplied discovery labels and device metadata into a caller-owned buffer.
+static void mqttJsonEscape(const char* src, char* dst, size_t dstSize)
+{
+  if (!dst || dstSize == 0) return;
+  size_t di = 0;
+  for (size_t si = 0; src && src[si] && di + 1 < dstSize; si++) {
+    char c = src[si];
+    if (c == '"' || c == '\\') {
+      if (di + 2 >= dstSize) break;
+      dst[di++] = '\\';
+      dst[di++] = c;
+    } else if ((unsigned char)c < 0x20) {
+      if (di + 6 >= dstSize) break;
+      di += snprintf_P(dst + di, dstSize - di, PSTR("\\u%04x"), (unsigned)c);
+    } else {
+      dst[di++] = c;
+    }
+  }
+  dst[di] = '\0';
+}
 
 static bool buildDiscoveryDeviceBlock(char *dest, size_t destSize, HaDiscoveryContext &ctx)
 {
@@ -2939,33 +2956,6 @@ void satBLEPublishStateTopics(const char* macCompact, float temp, float hum, uin
 // two-pass MEASURE-then-WRITE dance ADR-077 prescribes for unbounded
 // payloads. Heap pressure is still bounded by the canPublishMQTT() and
 // MQTT_DISCOVERY_HEAP_MIN gates per call, so behaviour is heap-safe.
-// TASK-508: tiny JSON-escaper for user-supplied labels in HA discovery
-// payloads. Local to MQTTstuff.ino to avoid the global cMsg scratch
-// buffer used by escapeJsonStringTo() (which is unsafe to call from
-// here while writeSettings() may be flushing — even though they
-// currently share the loop task, this keeps the contract explicit).
-// Handles the only characters JSON forbids in a quoted string: " \ and
-// the ASCII control range 0x00-0x1F. Output is always NUL-terminated.
-static void mqttJsonEscape(const char* src, char* dst, size_t dstSize)
-{
-  if (!dst || dstSize == 0) return;
-  size_t di = 0;
-  for (size_t si = 0; src && src[si] && di + 1 < dstSize; si++) {
-    char c = src[si];
-    if (c == '"' || c == '\\') {
-      if (di + 2 >= dstSize) break;
-      dst[di++] = '\\';
-      dst[di++] = c;
-    } else if ((unsigned char)c < 0x20) {
-      if (di + 6 >= dstSize) break;
-      di += snprintf_P(dst + di, dstSize - di, PSTR("\\u%04x"), (unsigned)c);
-    } else {
-      dst[di++] = c;
-    }
-  }
-  dst[di] = '\0';
-}
-
 static bool satBLEPublishOneDiscovery(const char* macCompact,
                                          const char* macWithColons,
                                          const char* kindKey,        // "temp" | "rh" | "bat" | "rssi"

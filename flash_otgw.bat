@@ -21,7 +21,7 @@ REM                        filesystem image resets them, an app-only update keep
 REM                        them. With --app and/or --fs only those images are
 REM                        written; bare --update auto-picks both.
 REM
-REM  Partition offsets (all 2.0.0 ESP32-S3 targets share partitions_otgw_esp32*.csv):
+REM  Partition offsets (ESP32-S3 and S2 Classic share partitions_otgw_esp32*.csv):
 REM    app0 (firmware) = 0x10000    spiffs (LittleFS) = 0x270000    nvs = 0x9000
 REM
 REM  Usage:
@@ -120,27 +120,38 @@ if "%ARG_UPDATE%"=="1" (
 )
 
 REM ---- Step 3: derive board from filename (or user override) ----------------
-REM All 2.0.0 targets are ESP32-S3 (esp32-otgw32, esp32-classic, esp32-combo).
+REM Match the S2 token before defaulting to the existing ESP32-S3 targets.
 if "%ARG_BOARD%"=="" (
+    set "BOARD_IMAGE_NAME=!BIN_NAME!"
     if "%ARG_UPDATE%"=="1" (
-        if defined APP_NAME echo !APP_NAME! | findstr /I /C:"-esp32" >nul && set "ARG_BOARD=esp32"
-        if "!ARG_BOARD!"=="" if defined FS_NAME echo !FS_NAME! | findstr /I /C:"-esp32" >nul && set "ARG_BOARD=esp32"
-    ) else (
-        echo %BIN_NAME% | findstr /I /C:"-esp32" >nul && set "ARG_BOARD=esp32"
+        if defined APP_NAME (set "BOARD_IMAGE_NAME=!APP_NAME!") else (set "BOARD_IMAGE_NAME=!FS_NAME!")
     )
+    echo !BOARD_IMAGE_NAME! | findstr /I /C:"-esp32-s2-classic-" >nul && set "ARG_BOARD=esp32-s2"
 )
-REM Every 2.0.0 target is an ESP32-S3, so default the board when the filename did
-REM not carry the token (raw .pio firmware.bin/littlefs.bin, or a custom name).
+REM Raw .pio images and custom filenames retain the existing S3 default.
 if "%ARG_BOARD%"=="" set "ARG_BOARD=esp32"
 
-if /I "%ARG_BOARD%"=="esp32"   goto board_esp32
-echo [ERROR] Unknown board: %ARG_BOARD% (expected esp32)
+if /I "%ARG_BOARD%"=="esp32"    goto board_esp32
+if /I "%ARG_BOARD%"=="esp32-s2" goto board_esp32_s2
+echo [ERROR] Unknown board: %ARG_BOARD% (expected esp32 or esp32-s2)
 exit /b 1
 
 :board_esp32
 set "ESPTOOL_CHIP=esp32s3"
+set "MERGED_OFFSET=0x0"
 set "BOARD_NAME=Nodoshop OTGW32 / OTGW-classic ESP32-S3"
 if "%ARG_BAUD%"=="" set "ARG_BAUD=921600"
+goto board_done
+
+:board_esp32_s2
+set "ESPTOOL_CHIP=esp32s2"
+set "MERGED_OFFSET=0x1000"
+set "BOARD_NAME=LOLIN S2 Mini (ESP32-S2 Classic)"
+if "%ARG_BAUD%"=="" set "ARG_BAUD=921600"
+if "%ARG_PORT%"=="" (
+    echo [ERROR] ESP32-S2 requires --port COMx. Hold BOOT while connecting USB to enter download mode.
+    exit /b 1
+)
 goto board_done
 
 :board_done
@@ -176,7 +187,7 @@ if "%ARG_UPDATE%"=="1" (
     if defined FS_FILE  set "WRITE_ARGS=!WRITE_ARGS! !FS_OFFSET! "!FS_FILE!""
     "%ESPTOOL_EXE%" --chip %ESPTOOL_CHIP% %ESPTOOL_PORT_ARGS% --baud %ARG_BAUD% --before default_reset --after hard_reset write_flash -z !WRITE_ARGS!
 ) else (
-    "%ESPTOOL_EXE%" --chip %ESPTOOL_CHIP% %ESPTOOL_PORT_ARGS% --baud %ARG_BAUD% --before default_reset --after hard_reset write_flash -z -e 0x0 "%BIN_FILE%"
+    "%ESPTOOL_EXE%" --chip %ESPTOOL_CHIP% %ESPTOOL_PORT_ARGS% --baud %ARG_BAUD% --before default_reset --after hard_reset write_flash -z -e %MERGED_OFFSET% "%BIN_FILE%"
 )
 if errorlevel 1 (
     echo [ERROR] write_flash failed.
@@ -361,7 +372,8 @@ echo.
 echo Targeting:
 echo   --port COMx          Serial port (auto-detect via USB VID/PID 303A:1001).
 echo                        Pass explicitly when more than one ESP32-S3 is attached.
-echo   --board esp32        Force board type (all 2.0.0 S3 targets).
+echo   --board esp32        Force board type (ESP32-S3 targets).
+echo   --board esp32-s2     LOLIN S2 Mini; requires an explicit --port COMx.
 echo   --baud N             Override baud rate (default: 921600).
 echo   --factory / --update Select mode explicitly (default is factory).
 echo.

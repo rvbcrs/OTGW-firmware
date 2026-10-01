@@ -13,6 +13,7 @@
 #    ./flash_otgw.sh --port /dev/ttyACM0
 #    ./flash_otgw.sh --bin <merged-full.bin>
 #    ./flash_otgw.sh --board esp32       (Nodoshop OTGW32 / ESP32-S3)
+#    ./flash_otgw.sh --board esp32-s2 --port /dev/cu.usbmodem-XXXX
 #    ./flash_otgw.sh --baud N
 #    ./flash_otgw.sh --help
 # =============================================================================
@@ -69,6 +70,7 @@ Targeting:
                        no --port is given.
   --bin <file>         Firmware path. Use a merged-full image.
   --board esp32        Force board type (Nodoshop OTGW32 = ESP32-S3).
+  --board esp32-s2     LOLIN S2 Mini; requires an explicit --port.
   --baud N             Override baud rate (default: 921600).
 
 Other:
@@ -274,10 +276,10 @@ BIN_FILE="$(find_bin)"
 BIN_NAME="$(basename "$BIN_FILE")"
 
 # ---- Step 4: derive board from filename (or user override) -----------------
-# All 2.0.0 targets are ESP32-S3 (esp32-otgw32, esp32-classic, esp32-combo),
-# so any merged-full image maps to the esp32 board.
+# Match the S2 token before the shared esp32 prefix.
 if [ -z "$ARG_BOARD" ]; then
     case "$BIN_NAME" in
+        *-esp32-s2-classic-*) ARG_BOARD="esp32-s2" ;;
         *-esp32-*) ARG_BOARD="esp32" ;;
     esac
 fi
@@ -285,15 +287,26 @@ fi
 case "$ARG_BOARD" in
     esp32)
         ESPTOOL_CHIP="esp32s3"
+        MERGED_OFFSET="0x0"
         BOARD_NAME="Nodoshop OTGW32 (ESP32-S3)"
         [ -z "$ARG_BAUD" ] && ARG_BAUD="921600"
         ;;
+    esp32-s2)
+        ESPTOOL_CHIP="esp32s2"
+        MERGED_OFFSET="0x1000"
+        BOARD_NAME="LOLIN S2 Mini (ESP32-S2 Classic)"
+        [ -z "$ARG_BAUD" ] && ARG_BAUD="921600"
+        if [ -z "$ARG_PORT" ]; then
+            err "ESP32-S2 requires --port <dev>. Hold BOOT while connecting USB to enter download mode."
+            exit 1
+        fi
+        ;;
     "")
-        err "Could not detect board from filename. Use --board esp32"
+        err "Could not detect board from filename. Use --board esp32 or esp32-s2"
         exit 1
         ;;
     *)
-        err "Unknown board: $ARG_BOARD (expected esp32)"
+        err "Unknown board: $ARG_BOARD (expected esp32 or esp32-s2)"
         exit 1
         ;;
 esac
@@ -332,7 +345,7 @@ echo
 step "Running esptool write_flash..."
 "$ESPTOOL_BIN" --chip "$ESPTOOL_CHIP" $PORT_ARGS --baud "$ARG_BAUD" \
     --before default_reset --after hard_reset \
-    write_flash -z -e 0x0 "$BIN_FILE"
+    write_flash -z -e "$MERGED_OFFSET" "$BIN_FILE"
 
 echo
 echo "============================================================"

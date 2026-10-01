@@ -97,6 +97,14 @@ struct FSInfo {
 
 // ---- Platform functions --------------------------------------------------
 
+// Called lazily after Arduino initializes PSRAM. Required buffers must not
+// silently fall back to scarce internal RAM on a missing/wrong module.
+inline void* platformExternalRamCalloc(size_t bytes) {
+  void* buffer = ps_calloc(1, bytes);
+  if (!buffer) abort();
+  return buffer;
+}
+
 // WiFi hostname
 inline void platformSetHostname(const char *hostname) {
   WiFi.setHostname(hostname);
@@ -153,6 +161,18 @@ inline uint32_t platformChipId() {
   uint32_t low  = (uint32_t)(mac & 0xFFFFFF);
   uint32_t high = (uint32_t)((mac >> 24) & 0xFFFFFF);
   return low ^ high;
+}
+
+// Preserve the S3 package estimate; other SoCs report their detected model.
+inline void platformChipModelEstimate(char *buf, size_t len) {
+#if CONFIG_IDF_TARGET_ESP32S3
+  const uint32_t flashMB = ESP.getFlashChipSize() / (1024UL * 1024UL);
+  const uint32_t psramMB = ESP.getPsramSize() / (1024UL * 1024UL);
+  if (psramMB > 0) snprintf_P(buf, len, PSTR("ESP32-S3FH%luR%lu"), (unsigned long)flashMB, (unsigned long)psramMB);
+  else snprintf_P(buf, len, PSTR("ESP32-S3FN%lu"), (unsigned long)flashMB);
+#else
+  strlcpy(buf, ESP.getChipModel(), len);
+#endif
 }
 
 // Reset reason as a C string
@@ -556,8 +576,7 @@ inline bool platformQueueReceive(PlatformQueue q, void *item, uint32_t timeoutMs
 // machinery stays behind the platform abstraction (no raw FreeRTOS in *.ino).
 using PlatformTask = TaskHandle_t;
 
-// Pin the task to the application core. APP_CPU_NUM is core 1 on a dual-core
-// ESP32-S3; the protocol core (0) is left for the WiFi/BT stack and AsyncTCP.
+// Pin the task to Arduino's configured core: 1 on ESP32-S3, 0 on single-core S2.
 // stackBytes is in BYTES (xTaskCreate wants words for some ports but the IDF
 // Arduino wrapper takes a byte count). priority 1 keeps it just above the idle
 // task; the loop()/Arduino task runs at priority 1 too, so the PIC task does
@@ -570,7 +589,7 @@ inline PlatformTask platformTaskCreatePinned(void (*fn)(void *),
                                              unsigned int priority) {
   TaskHandle_t h = nullptr;
   BaseType_t ok = xTaskCreatePinnedToCore(fn, name, stackBytes, arg,
-                                          (UBaseType_t)priority, &h, APP_CPU_NUM);
+                                          (UBaseType_t)priority, &h, ARDUINO_RUNNING_CORE);
   return (ok == pdPASS) ? h : nullptr;
 }
 

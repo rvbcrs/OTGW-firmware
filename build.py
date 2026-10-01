@@ -14,6 +14,7 @@ Usage:
     ./build.sh                           # Full build on Linux/macOS shells
     build --target esp32                 # Build for OTGW32 (OTDirect) only
     build --target esp32-classic         # Build for S3-in-Classic-socket (PIC) only
+    build --target esp32-s2-classic       # Build for LOLIN S2 Mini (PIC) only
     build --firmware                     # Build firmware only
     build --filesystem                   # Build filesystem only
     build --clean                        # Clean build artifacts
@@ -109,6 +110,16 @@ TARGETS["esp32-classic"] = {
     "build_flags": "-DNO_GLOBAL_HTTPUPDATE -DBOARD_NODOSHOP_ESP32_CLASSIC",
 }
 
+# LOLIN S2 Mini uses the Classic PIC path, with a different chip/boot address.
+TARGETS["esp32-s2-classic"] = {
+    **TARGETS["esp32-classic"],
+    "name": "ESP32-S2 Classic",
+    "slug": "esp32-s2-classic",
+    "fqbn": "esp32:esp32:lolin_s2_mini",
+    "chip": "esp32s2",
+    "bootloader_offset": "0x1000",
+}
+
 # esp32-combo (ADR-127, revives ADR-125): same ESP32-S3 silicon as esp32, but
 # the PlatformIO env links BOTH OT engines (PIC OTGWSerial + OTDirect) and
 # boot-detects which to drive (HAS_RUNTIME_HW_DETECT). Transitional 4th target:
@@ -127,6 +138,8 @@ TARGETS["esp32-combo"] = {
     "fs_offset": "0x270000",   # LittleFS starts after the enlarged 2.375 MB app
     "fs_size": 1572864,        # 0x180000 = 1.5 MB — combo "spiffs" partition (TASK-867)
 }
+
+DEFAULT_TARGETS = ("esp32", "esp32-classic", "esp32-combo")
 
 def asset_slug(target):
     """Filename token for a target: OTGW-firmware-<slug>-<semver>-*. Defaults to
@@ -1126,6 +1139,12 @@ def _build_readme_en(target, tcfg, merged_full_name, upgrade_bin_name, semver):
         "     'failed to connect', hold the BOOT button while plugging\n"
         "     the USB cable in, then release BOOT and re-run the script."
     )
+    if tcfg["chip"] == "esp32s2":
+        boot_hint = (
+            "Hold BOOT while connecting USB, then release BOOT.\n"
+            "     Pass --port <port> to the flash script (required for S2).\n"
+            "     This Classic PIC target has no Bluetooth/SAT BLE support."
+        )
 
     return (
         f"OTGW-firmware {semver} - {tcfg['name']}\n"
@@ -1170,7 +1189,7 @@ def _build_readme_en(target, tcfg, merged_full_name, upgrade_bin_name, semver):
         f"  {merged_full_name}\n"
         f"      Factory image: bootloader + partitions + app + filesystem.\n"
         f"      Used by 'flash_otgw.*'. The script erases flash first,\n"
-        f"      then writes this image from offset 0x0. WiFi credentials,\n"
+        f"      then writes this image from offset {tcfg['bootloader_offset']}. WiFi credentials,\n"
         f"      NVS, LittleFS settings, and application config are removed.\n"
         f"\n"
         f"  flash_otgw.bat\n"
@@ -1346,6 +1365,12 @@ def _build_readme_nl(target, tcfg, merged_full_name, upgrade_bin_name, semver):
         "     terwijl je de USB-kabel insteekt, laat BOOT los en draai\n"
         "     het script opnieuw."
     )
+    if tcfg["chip"] == "esp32s2":
+        boot_hint = (
+            "Houd BOOT ingedrukt bij het aansluiten van USB, laat BOOT los.\n"
+            "     Geef --port <poort> aan het flash-script (verplicht voor S2).\n"
+            "     Dit Classic PIC-target ondersteunt geen Bluetooth/SAT BLE."
+        )
 
     return (
         f"OTGW-firmware {semver} - {tcfg['name']}\n"
@@ -1393,7 +1418,7 @@ def _build_readme_nl(target, tcfg, merged_full_name, upgrade_bin_name, semver):
         f"      Fabrieksimage: bootloader + partities + app +\n"
         f"      bestandssysteem. Wordt gebruikt door 'flash_otgw.*'\n"
         f"      Het script wist flash eerst en schrijft daarna deze image\n"
-        f"      vanaf offset 0x0. WiFi-credentials, NVS, LittleFS-\n"
+        f"      vanaf offset {tcfg['bootloader_offset']}. WiFi-credentials, NVS, LittleFS-\n"
         f"      instellingen en applicatieconfig worden verwijderd.\n"
         f"\n"
         f"  flash_otgw.bat\n"
@@ -1610,7 +1635,7 @@ def create_merged_binary(project_dir, semver, target, compress=False, include_fi
     Args:
         project_dir:        Project directory path
         semver:             Semantic version string
-        target:             Target key ("esp32", "esp32-classic", or "esp32-combo")
+        target:             Target key from TARGETS
         compress:           If True, also create a gzip-compressed version
         include_filesystem: If True, include the LittleFS image (full factory binary).
                             If False, produce bootloader + partitions + app only
@@ -1678,6 +1703,9 @@ def create_merged_binary(project_dir, semver, target, compress=False, include_fi
         "--flash_freq", tcfg["flash_freq"],
         "--flash_size", tcfg["flash_size"],
     ]
+    # S2 starts at 0x1000: omit that leading gap when flashing at this address.
+    if int(tcfg.get("bootloader_offset", "0x0"), 0):
+        cmd.extend(["--target-offset", tcfg["bootloader_offset"]])
 
     # ESP32 needs bootloader + partition table in the merged image
     if "bootloader_offset" in tcfg:
@@ -1904,6 +1932,7 @@ def cleanup_temp_directory(project_dir):
 PIO_ENV_MAP = {
     "esp32": "esp32",
     "esp32-classic": "esp32-classic",
+    "esp32-s2-classic": "esp32-s2-classic",
     "esp32-combo": "esp32-combo",
 }
 
@@ -2079,8 +2108,7 @@ def collect_pio_artifacts(project_dir, target, want_firmware=True, want_filesyst
             print_info(f"Copied: firmware.elf -> {elf_dest.name}")
             collected.append(elf_dest)
 
-    # ESP32 extras needed for merged binary (esp32 + esp32-classic: both ESP32-S3,
-    # both carry a separate bootloader + partition table). Keyed on the presence
+    # ESP32 extras needed for merged binary (bootloader + partition table). Keyed on the presence
     # of bootloader_offset so it follows the esp32 family, not a literal name.
     if "bootloader_offset" in tcfg and want_firmware:
         for extra in ["bootloader.bin", "partitions.bin"]:
@@ -2356,6 +2384,7 @@ Examples:
   ./build.sh                                 # Full build on Linux/macOS shells
   build --target esp32                       # OTGW32 (OTDirect) only
   build --target esp32-classic               # S3-in-Classic-socket (PIC) only
+  build --target esp32-s2-classic             # LOLIN S2 Mini (PIC), explicit opt-in
   build --firmware                           # Build firmware only
   build --filesystem                         # Build filesystem only
   build                                      # Default: full build, merged bins, distribution zip
@@ -2450,9 +2479,9 @@ Examples:
     )
     parser.add_argument(
         "--target",
-        choices=["esp32", "esp32-classic", "esp32-combo", "all"],
+        choices=[*TARGETS, "all"],
         default="all",
-        help="Target platform: esp32, esp32-classic, esp32-combo, or all (default = all three)"
+        help="Target platform (all/default = the three ESP32-S3 targets; ESP32-S2 requires explicit selection)"
     )
     parser.add_argument(
         "--no-install-cli",
@@ -2496,6 +2525,8 @@ Examples:
     )
 
     args = parser.parse_args()
+    if args.target == "esp32-s2-classic" and args.backend == "arduino-cli":
+        parser.error("esp32-s2-classic requires the PlatformIO backend")
     
     # Disable colors if requested or on Windows (unless ANSICON is present)
     if args.no_color or (platform.system() == "Windows" and not os.environ.get("ANSICON")):
@@ -2547,7 +2578,7 @@ Examples:
 
     # Resolve target list
     if args.target == "all":
-        target_names = list(TARGETS.keys())
+        target_names = list(DEFAULT_TARGETS)
     else:
         target_names = [args.target]
 
@@ -2624,7 +2655,7 @@ Examples:
 
             flash_offset = tcfg.get("bootloader_offset", "0x0")
 
-            # ESP32-S3: produce both variants
+            # Produce both merged variants
             # 1) firmware-only merged (preserves existing filesystem/settings on flash)
             fw_merged = create_merged_binary(project_dir, semver, target,
                                              compress=False, include_filesystem=False)

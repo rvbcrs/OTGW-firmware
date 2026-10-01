@@ -40,6 +40,8 @@
 
 #include <Arduino.h>
 #include <ESPAsyncWebServer.h>
+#include <boards.h>
+#include <platform.h>
 
 //=====[ Async HTTP server (port 80) ]=========================================
 // Single point of instantiation in networkStuff.ino (ADR-044). seq10 (WS) and
@@ -93,7 +95,11 @@ extern WebPendingHeaders g_pendingHeaders;
 #define WEB_BODY_MAX_LEN 2560
 #endif
 struct WebRequestBody {
+#if HAS_PSRAM_BUFFERS
+  char*    data = nullptr;
+#else
   char     data[WEB_BODY_MAX_LEN];
+#endif
   size_t   len;
   void*    owner;   // request pointer the body belongs to (sanity match)
 };
@@ -102,8 +108,13 @@ extern WebRequestBody g_requestBody;
 // Append a body chunk (called from the onRequestBody hook). index==0 resets.
 inline void webCaptureBody(void* req, const uint8_t* data, size_t len, size_t index, size_t total) {
   (void)total;
+#if HAS_PSRAM_BUFFERS
+  if (!g_requestBody.data) {
+    g_requestBody.data = static_cast<char*>(platformExternalRamCalloc(WEB_BODY_MAX_LEN));
+  }
+#endif
   if (index == 0) { g_requestBody.len = 0; g_requestBody.owner = req; }
-  size_t room = (sizeof(g_requestBody.data) - 1) - g_requestBody.len;
+  size_t room = (WEB_BODY_MAX_LEN - 1) - g_requestBody.len;
   size_t take = (len < room) ? len : room;
   memcpy(g_requestBody.data + g_requestBody.len, data, take);
   g_requestBody.len += take;

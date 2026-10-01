@@ -1258,4 +1258,13 @@ bool satBLERosterForget(const char* mac)
   return true;
 }
 
+#else
+
+void satBLEInit() {}
+void satBLELoop() {}
+void satBLEUpdateState() {}
+void satBLEPublishMQTT() {}
+void satBLESendStatusJSON(JsonEmit&, const SATRuntimeSection&, bool) {}
+bool satBLEFailoverActive() { return false; }
+
 #endif // HAS_SAT_BLE
