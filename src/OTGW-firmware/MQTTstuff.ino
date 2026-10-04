@@ -2586,13 +2586,9 @@ void doAutoConfigure(){
   markAllMQTTConfigPending();
 }
 //===========================================================================================
-// TASK-648 Task 4: per-OT-ID / per-category device routing.
-//
-// Bilateral rule (HA-core faithful): all real OT message IDs (0..127, i.e. DATA_*)
-// produce two entity instances in modern mode — one under Boiler, one under Thermostat.
-// This matches HA-core sensor.py / binary_sensor.py where every DATA_* entry appears
-// twice (BOILER_DEVICE_DESCRIPTION + THERMOSTAT_DEVICE_DESCRIPTION). Legacy mode
-// emits once with no device suffix (byte-identical to pre-Task-4 behaviour).
+// ADR-140: per-OT-ID source-prefix routing within one HA device.
+// Real OT IDs publish one canonical entity; bSeparateSources adds the
+// _boiler / _thermostat sensor variants through source expansion.
 //
 // Non-OT pseudo-IDs map to a source-prefix cluster within the single HA device
 // (ADR-140 single-device topology, was ADR-124 seven-device):
@@ -2621,11 +2617,7 @@ void doAutoConfigure(){
 // Override sensors (ADR-118, IDs 1,8,9,14,16,39,56,57): Gateway (OTGW-internal overrides).
 //
 static HaDevice deviceForOTId(byte OTid) {
-  // Real OT message IDs (DATA_*): bilateral — caller handles double-emit.
-  // This function returns the PRIMARY device for single-device entities.
-  // For bilateral IDs (0..127) the function returns Boiler; bilateral
-  // logic in doAutoConfigureMsgid() runs a second pass with Thermostat.
-  if (OTid <= 127) return HaDevice::Boiler;  // bilateral, see doAutoConfigureMsgid
+  if (OTid <= 127) return HaDevice::Boiler;
   switch (OTid) {
     case 241: return HaDevice::Sensors;     // TASK-1123 DHW water total: fixed "sensors_" uniq_id prefix
     case 242: return HaDevice::OtCore;      // TASK-942 hvac_mode/hvac_action companion sensors
@@ -2664,85 +2656,50 @@ bool doAutoConfigureMsgid(byte OTid, bool isFirst)
   bool result = false;
   HaDiscoveryContext ctx = buildDiscoveryContext(isFirst);
 
-  // TASK-648: two orthogonal axes.
-  //  - bLegacyMode        = device topology (single device vs five-device + bilateral).
-  //  - bUseLegacyOtTopics = OT-topic label naming (ADR-106 legacy names vs new aliases).
-  // Device topology defaults to modern (five-device) for everyone; topic naming defaults
-  // to legacy for 1.x.x upgraders (see readSettings migration) and new for fresh installs.
-  const bool useLegacy   = settings.mqtt.bLegacyMode;          // device-topology axis
-  const bool topicLegacy = settings.mqtt.bUseLegacyOtTopics;   // ADR-106 label axis
-
-  // TASK-648 Task 4: bilateral flag — real OT IDs (0..127) emit sensors/binary_sensors
-  // twice in modern mode (Boiler then Thermostat). Legacy topology: single pass (unchanged).
-  const bool isBilateral = !useLegacy && (OTid <= 127);
-
-  // Set ctx.device for single-device non-bilateral paths.
-  // The bilateral sensor loop overrides this per pass.
+  const bool topicLegacy = settings.mqtt.bUseLegacyOtTopics;
   ctx.device = deviceForOTId(OTid);
 
-  // Sensors — bilateral: run two passes (Boiler, Thermostat) in modern mode.
+  // One canonical entity per row; optional source variants have distinct suffixes.
   uint16_t sIdx = readSensorIndex(OTid);
   if (sIdx != MQTT_HA_INDEX_NONE) {
-    const uint8_t passes = isBilateral ? 2 : 1;
-    for (uint8_t pass = 0; pass < passes; pass++) {
-      if (isBilateral) ctx.device = (pass == 0) ? HaDevice::Boiler : HaDevice::Thermostat;
-      uint16_t i = sIdx;
-      while (i < MQTT_HA_SENSOR_COUNT) {
-        MqttHaSensorCfg cfg = readSensorCfg(i);
-        if (cfg.id != OTid) break;
-        if (cfg.flags & MQTT_HA_FLAG_ANY_SOURCE) {
-          // Source variants (bSeparateSources): emit once per pass with current device.
-          // In bilateral mode they are emitted on both passes (Boiler + Thermostat)
-          // so users see source-qualified variants under both devices.
-          if (settings.mqtt.bSeparateSources) {
-            if (expandAndStreamSensorSources(cfg, ctx)) result = true;
-          }
-        } else {
-          // ADR-097: base entity always emitted.
-          if (streamSensorDiscovery(cfg, ctx)) result = true;
+    uint16_t i = sIdx;
+    while (i < MQTT_HA_SENSOR_COUNT) {
+      MqttHaSensorCfg cfg = readSensorCfg(i);
+      if (cfg.id != OTid) break;
+      if (cfg.flags & MQTT_HA_FLAG_ANY_SOURCE) {
+        if (settings.mqtt.bSeparateSources) {
+          if (expandAndStreamSensorSources(cfg, ctx)) result = true;
         }
-        i++;
-        feedWatchDog();
+      } else {
+        if (streamSensorDiscovery(cfg, ctx)) result = true;
       }
+      i++;
+      feedWatchDog();
     }
   }
-  // Restore device after bilateral sensor loop so subsequent sections see the right value.
-  if (isBilateral) ctx.device = HaDevice::Boiler;
 
-  // Binary sensors — indexed range. ADR-106: filter by naming mode.
-  // - new mode (default): SKIP rows flagged MQTT_HA_FLAG_LEGACY_REPLACED_BY_ALIAS.
-  // - legacy mode: publish all indexed rows.
-  // Bilateral: two passes (Boiler, Thermostat) in modern mode.
-  {
-    const uint8_t passes = isBilateral ? 2 : 1;
-    for (uint8_t pass = 0; pass < passes; pass++) {
-      if (isBilateral) ctx.device = (pass == 0) ? HaDevice::Boiler : HaDevice::Thermostat;
-      uint16_t bIdx = readBinSensorIndex(OTid);
-      if (bIdx != MQTT_HA_INDEX_NONE) {
-        while (bIdx < MQTT_HA_BINSENSOR_INDEXED_COUNT) {
-          MqttHaBinSensorCfg cfg = readBinSensorCfg(bIdx);
-          if (cfg.id != OTid) break;
-          const bool skipReplaced = !topicLegacy && (cfg.flags & MQTT_HA_FLAG_LEGACY_REPLACED_BY_ALIAS);
-          if (!skipReplaced) {
-            if (streamBinarySensorDiscovery(cfg, ctx)) result = true;
-          }
-          bIdx++;
-          feedWatchDog();
-        }
+  // ADR-106: publish exactly one binary-sensor naming set.
+  uint16_t bIdx = readBinSensorIndex(OTid);
+  if (bIdx != MQTT_HA_INDEX_NONE) {
+    while (bIdx < MQTT_HA_BINSENSOR_INDEXED_COUNT) {
+      MqttHaBinSensorCfg cfg = readBinSensorCfg(bIdx);
+      if (cfg.id != OTid) break;
+      const bool skipReplaced = !topicLegacy && (cfg.flags & MQTT_HA_FLAG_LEGACY_REPLACED_BY_ALIAS);
+      if (!skipReplaced) {
+        if (streamBinarySensorDiscovery(cfg, ctx)) result = true;
       }
-      // ADR-106: alias tail (non-contiguous; not covered by index). Walked only in new topic-naming mode.
-      if (!topicLegacy) {
-        for (uint16_t aIdx = MQTT_HA_BINSENSOR_INDEXED_COUNT; aIdx < MQTT_HA_BINSENSOR_COUNT; aIdx++) {
-          MqttHaBinSensorCfg cfg = readBinSensorCfg(aIdx);
-          if (cfg.id != OTid) continue;
-          if (streamBinarySensorDiscovery(cfg, ctx)) result = true;
-          feedWatchDog();
-        }
-      }
+      bIdx++;
+      feedWatchDog();
     }
   }
-  // Restore device after bilateral binary sensor loop.
-  if (isBilateral) ctx.device = HaDevice::Boiler;
+  if (!topicLegacy) {
+    for (uint16_t aIdx = MQTT_HA_BINSENSOR_INDEXED_COUNT; aIdx < MQTT_HA_BINSENSOR_COUNT; aIdx++) {
+      MqttHaBinSensorCfg cfg = readBinSensorCfg(aIdx);
+      if (cfg.id != OTid) continue;
+      if (streamBinarySensorDiscovery(cfg, ctx)) result = true;
+      feedWatchDog();
+    }
+  }
 
   // Climate + SAT switches/select (OT ID 0 — TASK-284 piggyback).
   // Climate: Thermostat (both climateIdx=0 thermostat and climateIdx=1 DHW control).

@@ -72,6 +72,15 @@ Reset the module after flashing and select its USB CDC port for monitoring.
 See [Espressif's native USB procedure](https://docs.espressif.com/projects/arduino-esp32/en/latest/tutorials/cdc_dfu_flash.html).
 This procedure writes the ESP32-S2 only; do not start a PIC firmware upgrade.
 
+## Firmware updates after installation
+
+This 4 MB target inherits the single-app partition table: one 2.375 MB app slot
+and a 1.5 MB LittleFS partition. Firmware OTA needs a second app slot and is
+therefore unavailable (`app_ota_available=false` in `/api/v2/device/info`). The
+updater rejects app OTA before writing. For an existing installation, write the
+S2 firmware-only `.ino.bin` over USB at `0x10000` to preserve
+LittleFS settings and WiFi credentials. Filesystem OTA is a separate operation.
+
 ## Physical verification still required
 
 - Confirm the installed module matches this schematic, its outer headers have

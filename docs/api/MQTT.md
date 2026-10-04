@@ -1087,6 +1087,17 @@ Where:
 - `{node_id}` = `settings.mqtt.sUniqueid` (default: `otgw-{MAC}`)
 - `{object_id}` = unique identifier for the entity
 
+The discovery dispatcher publishes each canonical OT sensor and binary sensor once
+under the single gateway device. With `bSeparateSources` enabled, numeric source
+variants add distinct `_boiler` and `_thermostat` unique-ID suffixes. The previous
+extra thermostat publication pass produced duplicate IDs on different config
+topics. Existing retained `thermostat_<label>` configs from that pass must be
+removed when deploying this fix; the canonical `boiler_<label>` config topics and
+unique IDs stay stable. The DHW flow sensor uses `volume_flow_rate` with `L/min`
+(case-sensitive in Home Assistant). The `sat_heating_system` select supplies
+`cmd_t` and `stat_t` for the `/sat/heating_system` command and value topics;
+the Reset Gateway button supplies `cmd_t` for `/resetgateway`.
+
 ### Entity Inventory
 
 The firmware emits the following entity categories (verified against `MQTTHaDiscovery.cpp` on `feature-dev-2.0.0-otgw32-esp32-sat-support`):
