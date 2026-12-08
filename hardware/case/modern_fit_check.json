@@ -1,0 +1,63 @@
+{
+  "base_valid": true,
+  "lid_valid": true,
+  "base_solid_count": 1,
+  "lid_solid_count": 1,
+  "base_lid_overlap_mm3": 0.0,
+  "pcb_base_overlap_mm3": 0.0,
+  "pcb_lid_overlap_mm3": 0.0,
+  "cable_base_overlap_mm3": 0.0,
+  "cable_lid_overlap_mm3": 0.0,
+  "socket_base_overlap_mm3": 0.0,
+  "socket_lid_overlap_mm3": 0.0,
+  "component_overlaps": [],
+  "support_centers_mm": [
+    [
+      10.5,
+      9.6
+    ],
+    [
+      95.1,
+      9.6
+    ],
+    [
+      10.5,
+      49.2
+    ],
+    [
+      95.1,
+      49.2
+    ]
+  ],
+  "supports_retained": true,
+  "usb_wall_closed_above": true,
+  "usb_wall_closed_below": true,
+  "native_usb_parameter_verified": true,
+  "outer_size_mm": [
+    109.3,
+    62.8,
+    29.25
+  ],
+  "corner_radius_mm": 5,
+  "lid_rim_radius_mm": 1,
+  "exterior_seam_mm": 0.25,
+  "roof_thickness_mm": 1.65,
+  "logo_recess_mm": 0.35,
+  "usb_opening_mm": [
+    16,
+    9.5
+  ],
+  "usb_corner_radius_mm": 4,
+  "usb_opening_bottom_z_mm": 3.05,
+  "usb_opening_top_z_mm": 12.55,
+  "usb_center_z_mm": 7.8,
+  "plug_envelope_mm": [
+    12.5,
+    7.5
+  ],
+  "measurement_status": "USB center, cable and component dimensions estimated; physical fit not verified.",
+  "bottom_stl_triangles": 5056,
+  "bottom_stl_watertight": true,
+  "lid_stl_triangles": 9732,
+  "lid_stl_watertight": true
+}

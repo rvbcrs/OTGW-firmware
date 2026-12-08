@@ -1,0 +1,26 @@
+{
+  "usb_difference_mm3": 0.0,
+  "left_clip_difference_mm3": 0.0,
+  "PCB_overlap_mm3": 0.0,
+  "UsbC_overlap_mm3": 0.0,
+  "CableHousingEnvelope_overlap_mm3": 0.0,
+  "revision": "v2",
+  "change": "Removed only the S2-side short-wall PCB clip. No relief pockets or wall resizing.",
+  "base_valid": true,
+  "base_solid_count": 1,
+  "removed_volume_mm3": 49.68813063331507,
+  "removed_bounds_mm": [
+    101.65,
+    103.65,
+    26.89999694824199,
+    31.89999694824219,
+    1.600000381469723,
+    8.600000381469727
+  ],
+  "stl_watertight": true,
+  "stl_triangles": 5036,
+  "mounting_supports_unchanged": true,
+  "lid_unchanged": true,
+  "accepted_usb_unchanged": true,
+  "physical_status": "User confirms v1 USB and case fit; revised clip insertion awaits a new print test."
+}
