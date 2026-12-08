@@ -873,22 +873,13 @@ OTGWSerial::OTGWSerial(int resetPin, int progressLed, int rxPin, int txPin)
     (void)rxPin;
     (void)txPin;
     HardwareSerial::begin(9600, SERIAL_8N1);
+    resetPic();
 #elif defined(ESP32)
 : HardwareSerial(0), _reset(resetPin), _led(progressLed) {
-    // ESP32-S3: use UART0 — the PIC pins on the Classic socket (GPIO43/44) are
-    // UART0's native IO_MUX pins, avoiding the GPIO-matrix TX routing that is
-    // suspected of corrupting outbound bytes (TASK-972). The Arduino console is
-    // on native USB (ARDUINO_USB_CDC_ON_BOOT=1, TASK-850), so UART0 is free.
-    // RX/TX pin assignment is passed by the application at instantiation.
-    if (rxPin >= 0 && txPin >= 0) {
-        HardwareSerial::begin(9600, SERIAL_8N1, rxPin, txPin);
-    } else {
-        HardwareSerial::begin(9600, SERIAL_8N1, 16, 17);
-    }
+    // UART initialization and PIC reset run in application setup.
+    (void)rxPin;
+    (void)txPin;
 #endif
-    // The PIC may have been confused by garbage on the
-    // serial interface when the NodeMCU resets.
-    resetPic();
     fwversion[0] = '\0';
     _version_pos = 0;
 }

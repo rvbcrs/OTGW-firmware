@@ -80,9 +80,8 @@ const char Header[] PROGMEM = "HTTP/1.1 303 OK\r\nLocation:FSexplorer.html\r\nCa
 // the old UI on the immediate post-reboot reload (window.location.href='/' does
 // not bypass a fresh cache entry). no-cache costs one tiny 304 revalidation per
 // asset per load, negligible on the trusted LAN. Assets are
-// stored as plain readable files on LittleFS (no build-time gzip, maintainer
-// directive); streamed straight from flash via AsyncFileResponse, never buffered
-// whole on the fragmented S3 heap.
+// stored as readable files on S3 and gzip files in the compact S2 filesystem;
+// AsyncFileResponse streams either representation directly from flash.
 static void serveVersionedAsset(const char* path, const __FlashStringHelper* mime) {
   // Existence first, before any ETag / max-age is staged and before the 304
   // short-circuit. A missing asset must NOT be cached: the ETag is the filesystem
@@ -91,7 +90,7 @@ static void serveVersionedAsset(const char* path, const __FlashStringHelper* mim
   // survive a manual FSexplorer re-upload of the file (an upload does not bump the
   // hash). So a miss returns a no-cache 404 with no validator, matching the
   // pre-ETag behaviour and refetching every time.
-  if (!LittleFS.exists(path)) {
+  if (!webFileExists(path)) {
     webPushHeader(F("Cache-Control"), F("no-cache"));
     webSend(404, F("text/plain"), F("File not found"));
     return;
@@ -127,7 +126,7 @@ static void serveVersionedAsset(const char* path, const __FlashStringHelper* mim
 // from every page load. They previously fell through to the onNotFound catch-all
 // (no cache headers -> refetched per load, plus String churn on the async task).
 static void serveImmutableAsset(const char* path, const __FlashStringHelper* mime) {
-  if (!LittleFS.exists(path)) {
+  if (!webFileExists(path)) {
     webPushHeader(F("Cache-Control"), F("no-cache"));
     webSend(404, F("text/plain"), F("File not found"));
     return;
@@ -157,7 +156,7 @@ static void sendIndex(AsyncWebServerRequest *request) {
   // the root path serves the redesigned v2 shell; otherwise the classic UI.
   // Both shells stay individually reachable at /index.html and /v2.html so the
   // in-page toggle can always navigate explicitly regardless of the flag.
-  if (settings.ui.bUseV2 && LittleFS.exists("/v2.html")) {
+  if (settings.ui.bUseV2 && webFileExists("/v2.html")) {
     serveVersionedAsset("/v2.html", F("text/html; charset=UTF-8"));
   } else {
     serveVersionedAsset("/index.html", F("text/html; charset=UTF-8"));
@@ -181,7 +180,7 @@ static void sendIndex(AsyncWebServerRequest *request) {
 void startWebserver(){
   // Versioned-asset helpers register one handler per asset; the lambda binds the
   // request context before delegating to serveVersionedAsset().
-  if (!LittleFS.exists("/index.html")) {
+  if (!webFileExists("/index.html")) {
     server.on("/",           HTTP_GET, sendFSexplorerFallback);
     server.on("/index",      HTTP_GET, sendFSexplorerFallback);
     server.on("/index.html", HTTP_GET, sendFSexplorerFallback);
@@ -197,8 +196,7 @@ void startWebserver(){
   }
   server.serveStatic("/FSexplorer.png", LittleFS, "/FSexplorer.png");
 
-  // ETag + bounded max-age caching for every static webui asset (ADR-139). Plain
-  // readable files served from flash via AsyncFileResponse; no gzip, no ?v= query.
+  // ETag caching for web assets, streamed directly from the target's filesystem.
   server.on("/index.js",         HTTP_GET, [](AsyncWebServerRequest *r){ webBeginRequest(r); serveVersionedAsset("/index.js",         F("application/javascript")); });
   server.on("/graph.js",         HTTP_GET, [](AsyncWebServerRequest *r){ webBeginRequest(r); serveVersionedAsset("/graph.js",         F("application/javascript")); });
   server.on("/sat.js",           HTTP_GET, [](AsyncWebServerRequest *r){ webBeginRequest(r); serveVersionedAsset("/sat.js",           F("application/javascript")); });
@@ -284,7 +282,7 @@ void handleWebserverListener(){
 // Serve /FSexplorer.html (static file).
 static void sendFSexplorerHtml(AsyncWebServerRequest *request) {
   webBeginRequest(request);
-  if (LittleFS.exists("/FSexplorer.html")) {
+  if (webFileExists("/FSexplorer.html")) {
     webSendFile("/FSexplorer.html", F("text/html; charset=UTF-8"), /*gzip=*/false);
   } else {
     webSendP(200, PSTR("text/html; charset=UTF-8"), Helper);  // prompt to upload FSexplorer.html
@@ -590,7 +588,7 @@ bool handleFile(String&& path)
     sendFSexplorerRedirect();
     return true;
   }
-  if (!LittleFS.exists("/FSexplorer.html")) { webSendP(200, PSTR("text/html; charset=UTF-8"), (PGM_P)Helper); return true; }
+  if (!webFileExists("/FSexplorer.html")) { webSendP(200, PSTR("text/html; charset=UTF-8"), (PGM_P)Helper); return true; }
   if (path.endsWith("/")) path += F("index.html");
   // ADR-056 §1: settings.ini stores httppasswd and MQTTpasswd in cleartext, so this
   // read path sits INSIDE the protected admin boundary — it is not one of the "read
@@ -606,7 +604,7 @@ bool handleFile(String&& path)
       return true;
     }
   }
-  if (!LittleFS.exists(path)) return false;
+  if (!webFileExists(path.c_str())) return false;
   // contentType() mutates its argument into the mime string, so snapshot the
   // file path first, then derive the mime from a throwaway copy.
   String filePath = path;

@@ -285,15 +285,13 @@ private:
       _uploadTarget = UploadTarget::Firmware;
       // App/firmware OTA needs a SECOND app partition to receive the image:
       // esp_ota writes to the inactive OTA slot, then otadata flips the boot
-      // pointer. On a single-app-slot table (the 4MB combo — app0/ota_0 only;
-      // the web-asset LittleFS leaves no room for a second ~1.9MB slot, and the
-      // only 4MB dual-slot scheme ships a 190KB FS too small for the web UI),
+      // pointer. On a single-app-slot table (the 4MB S3 combo — app0/ota_0 only),
       // esp_ota_get_next_update_partition() returns the RUNNING partition, so
       // the write would overwrite the executing app and brick the device
       // (empirically confirmed — TASK-959). Reject before any Update.begin();
       // app flashing is USB-only here (flash_otgw.bat / merged-full over USB).
-      // The check is dynamic: an 8MB dual-slot (ota_0+ota_1) table would make
-      // nextSlot != running and re-enable OTA app updates automatically.
+      // The check is dynamic: a dual-slot table (including the compact local
+      // S2 layout) makes nextSlot != running and enables firmware OTA.
       // The 4MB merged image is deliberately NOT accepted over OTA (USB-only);
       // a plain firmware.bin app image is the only firmware upload we handle.
       if (!hasSpareAppOtaSlot()) {

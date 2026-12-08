@@ -229,7 +229,8 @@ from the S3 Mini. Verify the installed module and orientation against the
 | `PIN_LED1` | 16 | D4 | LED1, active LOW |
 | `PIN_LED2` | 5 | D0 | LED2, active LOW |
 
-The PIC protocol remains unchanged; BLE is absent on the S2. Native USB CDC
-uses GPIO19/20 and TinyUSB mode 0, separate from the PIC UART. See the
+The PIC protocol remains unchanged; BLE is absent on the S2. GPIO19/20 remain
+reserved for native USB CDC and ROM USB flashing. Large queue payloads use
+PSRAM to preserve internal RAM; firmware debug uses Telnet on port 23. See the
 [S2 build, flash and physical verification guide](esp32-s2-classic.md) and
 [ADR-180](../adr/ADR-180-local-esp32-s2-classic-target.md).

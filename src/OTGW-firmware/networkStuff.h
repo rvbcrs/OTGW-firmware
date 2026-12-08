@@ -37,7 +37,9 @@
 // addresses. strlen() then generates an unaligned word-load → Exception 3
 // (LoadStoreAlignmentCause). WM_NODEBUG undefines WM_DEBUG_LEVEL so those
 // #ifdef WM_DEBUG_LEVEL blocks are excluded at compile time.
+#ifndef WM_NODEBUG
 #define WM_NODEBUG
+#endif
 #include <WiFiManager.h>        // version 2.0.4-beta
 
 /*

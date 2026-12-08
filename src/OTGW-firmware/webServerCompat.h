@@ -345,6 +345,19 @@ inline void webArmSlotRelease() {
   }
 }
 
+// AsyncFileResponse resolves the .gz sibling and sets Content-Encoding once.
+inline bool webFileExists(const char* path) {
+  if (LittleFS.exists(path)) return true;
+#if HAS_COMPACT_WEB_ASSETS
+  char compressedPath[128];
+  const int length = snprintf_P(compressedPath, sizeof(compressedPath), PSTR("%s.gz"), path);
+  return length >= 0 && static_cast<size_t>(length) < sizeof(compressedPath)
+      && LittleFS.exists(compressedPath);
+#else
+  return false;
+#endif
+}
+
 // Stream a file from LittleFS (or the .gz sibling — Content-Encoding handled by
 // the response). Drains pending headers, sends once.
 inline void webSendFile(const char* path, const char* contentType, bool gzip) {
@@ -371,7 +384,7 @@ inline void webSendFile(const char* path, const char* contentType, bool gzip) {
   // Missing-file guard (ADR-139): beginResponse(LittleFS, <missing>) yields an
   // invalid-source response that send() turns into a 500 (or a hung connection on
   // some ESPAsyncWebServer forks), never a clean 404. Check first.
-  if (!LittleFS.exists(path)) {
+  if (!webFileExists(path)) {
     AsyncWebServerResponse* nf = currentRequest->beginResponse(404, String(F("text/plain")), String(F("File not found")));
     webApplyHeaders(nf);
     currentRequest->send(nf);

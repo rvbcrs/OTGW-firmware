@@ -15,6 +15,8 @@
 #ifndef PLATFORM_ESP32_H
 #define PLATFORM_ESP32_H
 
+#include "boards.h"  // Capability flags must precede the platform shims.
+
 // ---- Core ESP32 libraries ------------------------------------------------
 #include <WiFi.h>
 #include <WebServer.h>
@@ -24,6 +26,7 @@
 #include <Preferences.h>
 #include <LittleFS.h>
 #include <esp_system.h>
+#include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_netif.h>
 #include <esp_flash.h>
@@ -96,6 +99,14 @@ struct FSInfo {
 };
 
 // ---- Platform functions --------------------------------------------------
+
+inline void platformConfigureHeap() {
+#if HAS_PSRAM_BUFFERS
+  // Keep ordinary allocations out of S2 internal RAM; explicit caps still win.
+  if (!psramFound()) abort();
+  heap_caps_malloc_extmem_enable(0);
+#endif
+}
 
 // Called lazily after Arduino initializes PSRAM. Required buffers must not
 // silently fall back to scarce internal RAM on a missing/wrong module.
@@ -524,7 +535,22 @@ inline void platformMutexUnlock(PlatformMutex m) {
 // copies by value on send/receive (no shared pointers, no mutex needed for the
 // item flow). Returns nullptr on allocation failure.
 inline PlatformQueue platformQueueCreate(size_t length, size_t itemSize) {
+#if HAS_PSRAM_BUFFERS
+  // Lifetime queues: payloads use PSRAM; kernel control stays cache-independent.
+  auto* control = static_cast<StaticQueue_t*>(
+      heap_caps_calloc(1, sizeof(StaticQueue_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  if (!control) return nullptr;
+  auto* storage = static_cast<uint8_t*>(platformExternalRamCalloc(length * itemSize));
+  PlatformQueue queue = xQueueCreateStatic((UBaseType_t)length, (UBaseType_t)itemSize,
+                                          storage, control);
+  if (!queue) {
+    free(storage);
+    free(control);
+  }
+  return queue;
+#else
   return xQueueCreate((UBaseType_t)length, (UBaseType_t)itemSize);
+#endif
 }
 
 // Non-blocking send (copy `item` into the queue). Returns false if the queue is

@@ -25,6 +25,13 @@ class TestClassicBoards(unittest.TestCase):
         start = mqtt.index("static void mqttJsonEscape(const char* src, char* dst, size_t dstSize)\n{")
         self.assertLess(start, mqtt.index("#if HAS_SAT_BLE"), "Device discovery needs escaping without BLE")
         json_escape = mqtt[start:mqtt.index("\n}\n", start) + 3]
+        sketch = (REPO_ROOT / "src/OTGW-firmware/OTGW-firmware.ino").read_text()
+        start = sketch.index("#if HAS_PIC && !HAS_RUNTIME_HW_DETECT", sketch.index("void setup()"))
+        uart_setup = sketch[start:sketch.index("#if HAS_RUNTIME_HW_DETECT", start)]
+        serial = (REPO_ROOT / "src/libraries/OTGWSerial/OTGWSerial.cpp").read_text()
+        start = serial.index("OTGWSerial::OTGWSerial(")
+        constructor = serial[start:serial.index("\nint OTGWSerial::available()", start)]
+        constructor = constructor.replace("OTGWSerial::OTGWSerial", "SerialBoot::SerialBoot")
         pins = ("PIN_I2C_SCL", "PIN_I2C_SDA", "PIN_BUTTON", "PIN_PIC_RST",
                 "PIN_LED1", "PIN_LED2", "PIN_PIC_RX", "PIN_PIC_TX")
         for s2, expected in ((1, (35, 33, 18, 7, 16, 5, 37, 39)),
@@ -62,7 +69,42 @@ struct {
   uint32_t getFlashChipSize() { return 4UL * 1024 * 1024; }
   const char* getChipModel() { return "ESP32-S2"; }
 } ESP;
-''' + model_shim + json_escape + r'''
+''' + model_shim + json_escape + '''
+#define SERIAL_8N1 1
+static bool applicationStarted = false;
+static char fwversion[16];
+struct HardwareSerial {
+  int calls = 0, rx = -1, tx = -1;
+  HardwareSerial(int uart) { assert(uart == 0); }
+  void begin(unsigned long baud, int config, int rxPin = -1, int txPin = -1) {
+    assert(baud == 9600 && config == SERIAL_8N1);
+    rx = rxPin; tx = txPin; ++calls;
+  }
+};
+struct SerialBoot : HardwareSerial {
+  int _reset, _led, _version_pos = -1, resetCalls = 0;
+  SerialBoot(int resetPin, int progressLed, int rxPin, int txPin);
+  void resetPic() { assert(applicationStarted); ++resetCalls; }
+};
+''' + constructor + '''
+static bool consoleMuted = false;
+void platformMuteUart0Console() { consoleMuted = true; }
+struct {
+  int rx = 44, tx = 43;
+  unsigned long baud = 9600;
+  int calls = 0;
+  void begin(unsigned long rate, int config, int rxPin, int txPin) {
+    assert(consoleMuted);
+    assert(rate == 9600 && config == SERIAL_8N1);
+    rx = rxPin;
+    tx = txPin;
+    ++calls;
+  }
+} OTGWSerial;
+void restorePicUart() {
+''' + uart_setup + '''
+}
+''' + r'''
 #if !HAS_SAT_BLE
 #define F(s) s
 struct JsonEmit {
@@ -73,6 +115,17 @@ struct SATRuntimeSection {};
 #include "SATble.ino"
 #endif
 int main() {
+  SerialBoot serial(PIN_PIC_RST, PIN_LED2, PIN_PIC_RX, PIN_PIC_TX);
+  assert(serial.calls == 0 && serial.resetCalls == 0);
+  applicationStarted = true;
+  serial.begin(9600, SERIAL_8N1, PIN_PIC_RX, PIN_PIC_TX);
+  assert(serial.rx == PIN_PIC_RX && serial.tx == PIN_PIC_TX);
+  serial.resetPic();
+  assert(serial.resetCalls == 1);
+  restorePicUart();
+  assert(OTGWSerial.calls == 1);
+  assert(OTGWSerial.baud == 9600);
+  assert(OTGWSerial.rx == PIN_PIC_RX && OTGWSerial.tx == PIN_PIC_TX);
   char model[32];
   platformChipModelEstimate(model, sizeof(model));
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -126,6 +179,89 @@ int main() {
                     "-I", str(REPO_ROOT / "src/OTGW-firmware"),
                     str(source), "-o", str(executable),
                 ], check=True, timeout=30)
+                subprocess.run([str(executable)], check=True, timeout=10)
+
+    def test_queue_payload_allocation_and_failure(self):
+        platform = (REPO_ROOT / "src/libraries/Platform/src/platform_esp32.h").read_text()
+        # Load the platform header's own capability includes before any app header.
+        prefix = platform[platform.index("#ifndef PLATFORM_ESP32_H"):
+                          platform.index("// ---- Core ESP32 libraries")]
+        start = platform.index("inline void platformConfigureHeap(")
+        configure_heap = platform[start:platform.index("\n}\n", start) + 3]
+        start = platform.index("inline PlatformQueue platformQueueCreate(")
+        shim = platform[start:platform.index("\n}\n", start) + 3]
+        for external in (0, 1):
+            with self.subTest(external=external), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "queue.cpp"
+                executable = Path(directory) / "queue"
+                (Path(directory) / "sdkconfig.h").write_text(
+                    f"#define CONFIG_IDF_TARGET_ESP32S2 {external}\n"
+                    f"#define CONFIG_IDF_TARGET_ESP32S3 {1 - external}\n")
+                source.write_text('''#include <cassert>
+#include <cstdint>
+#include <cstdlib>
+using UBaseType_t = unsigned;
+struct StaticQueue_t { int state; };
+using PlatformQueue = StaticQueue_t*;
+#define MALLOC_CAP_INTERNAL 1
+#define MALLOC_CAP_8BIT 2
+static bool failControl = false, failQueue = false;
+static int internalCalls = 0, externalCalls = 0, dynamicCalls = 0;
+static size_t payloadBytes = 0;
+static size_t heapThreshold = 4096;
+bool psramFound() { return true; }
+void heap_caps_malloc_extmem_enable(size_t limit) { heapThreshold = limit; }
+static StaticQueue_t dynamicQueue;
+void* heap_caps_calloc(size_t n, size_t size, unsigned caps) {
+  assert(n == 1 && size == sizeof(StaticQueue_t));
+  assert(caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  ++internalCalls;
+  return failControl ? nullptr : calloc(n, size);
+}
+void* platformExternalRamCalloc(size_t bytes) {
+  ++externalCalls; payloadBytes = bytes;
+  return calloc(1, bytes);
+}
+PlatformQueue xQueueCreateStatic(unsigned length, unsigned itemSize,
+                                uint8_t* storage, StaticQueue_t* control) {
+  assert(length == 16 && itemSize == 516);
+  assert(payloadBytes == 8256 && storage && control);
+  if (failQueue) return nullptr;
+  free(storage);
+  return control;
+}
+PlatformQueue xQueueCreate(unsigned length, unsigned itemSize) {
+  assert(length == 16 && itemSize == 516);
+  ++dynamicCalls;
+  return &dynamicQueue;
+}
+''' + f"#define EXPECT_EXTERNAL {external}\n" + '''
+#define ESP32 1
+#define BOARD_NODOSHOP_ESP32_CLASSIC 1
+''' + prefix + "\n#endif\n" + configure_heap + shim + '''
+int main() {
+  platformConfigureHeap();
+  assert(heapThreshold == (EXPECT_EXTERNAL ? 0u : 4096u));
+  PlatformQueue queue = platformQueueCreate(16, 516);
+#if EXPECT_EXTERNAL
+  assert(queue && internalCalls == 1 && externalCalls == 1 && dynamicCalls == 0);
+  free(queue);
+  failControl = true;
+  assert(platformQueueCreate(16, 516) == nullptr);
+  assert(externalCalls == 1);
+  failControl = false; failQueue = true;
+  assert(platformQueueCreate(16, 516) == nullptr);
+  assert(externalCalls == 2 && dynamicCalls == 0);
+#else
+  assert(queue == &dynamicQueue && dynamicCalls == 1);
+  assert(internalCalls == 0 && externalCalls == 0);
+#endif
+}
+''')
+                subprocess.run([COMPILER, "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                                "-I", directory,
+                                "-I", str(REPO_ROOT / "src/libraries/Platform/src"),
+                                str(source), "-o", str(executable)], check=True, timeout=30)
                 subprocess.run([str(executable)], check=True, timeout=10)
 
     def test_request_body_keeps_capacity_and_owner_with_lazy_psram(self):

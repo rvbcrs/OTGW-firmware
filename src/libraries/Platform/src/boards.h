@@ -172,6 +172,7 @@ typedef uint16_t SAT_RING_IDX_T;
 #define PIN_PIC_TX        39   // TX hole (ESP TX -> PIC RX)
 #define HAS_SAT_BLE       0    // ESP32-S2 has no Bluetooth radio
 #define HAS_PSRAM_BUFFERS 1    // Large history/HTTP buffers exceed S2 static DRAM
+#define HAS_COMPACT_WEB_ASSETS 1 // Dual OTA slots require compressed web assets
 #define BOARD_NAME        "Nodoshop OTGW Classic (ESP32-S2)"
 #else
 #define PIN_I2C_SCL       36   // D1 hole
@@ -325,6 +326,10 @@ typedef uint16_t SAT_RING_IDX_T;
 
 #ifndef HAS_PSRAM_BUFFERS
 #define HAS_PSRAM_BUFFERS 0
+#endif
+
+#ifndef HAS_COMPACT_WEB_ASSETS
+#define HAS_COMPACT_WEB_ASSETS 0
 #endif
 
 /***************************************************************************

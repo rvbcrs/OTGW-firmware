@@ -118,6 +118,9 @@ TARGETS["esp32-s2-classic"] = {
     "fqbn": "esp32:esp32:lolin_s2_mini",
     "chip": "esp32s2",
     "bootloader_offset": "0x1000",
+    "app_size": 1769472,       # 0x1B0000 per OTA slot
+    "fs_offset": "0x370000",
+    "fs_size": 589824,        # 0x90000 compact S2 web filesystem
 }
 
 # esp32-combo (ADR-127, revives ADR-125): same ESP32-S3 silicon as esp32, but
@@ -803,6 +806,9 @@ def build_filesystem(project_dir, config_file, target):
     print_info(f"Using mklittlefs: {mklittlefs_path}")
 
     fs_dir = config.DATA_DIR
+    if target == "esp32-s2-classic":
+        from scripts.compact_s2_assets import stageCompactWebAssets
+        fs_dir = stageCompactWebAssets(fs_dir, config.TEMP_DIR / "s2-ota-assets")
     output_file = config.BUILD_DIR / f"{config.PROJECT_NAME}-{asset_slug(target)}.littlefs.bin"
 
     # Ensure build dir exists

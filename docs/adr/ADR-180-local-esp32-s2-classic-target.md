@@ -44,7 +44,9 @@ map behind the same socket positions. Wemos specifies
 require board configuration, not another OpenTherm implementation.
 
 The initial S2 link exceeds static internal-memory capacity with TinyUSB and
-the large SAT (Smart Autotune Thermostat) histories. Reducing those histories
+the large SAT (Smart Autotune Thermostat) histories. The first physical boot
+also leaves only 4196 bytes of free internal heap and returns HTTP (Hypertext Transfer Protocol) 503 from
+`/api/v2/device/info` (task 1191). Reducing those histories
 would change retained data
 capacity. The installed S2 module already provides external memory, but it
 must be initialized before use.
@@ -59,10 +61,14 @@ This is a narrow proposed amendment to ADR-128's S3-only platform scope;
 its ESP8266 removal and the S3 builds remain in force. It does not announce
 upstream S2 support. The new target inherits the existing build path, selects
 the official S2 Mini socket map, excludes BLE (Bluetooth Low Energy) and
-NimBLE through `HAS_SAT_BLE=0`, uses native USB (Universal Serial Bus) with
-TinyUSB CDC (communications device class) for debug, and pins AsyncTCP to
+NimBLE through `HAS_SAT_BLE=0`, retains native USB (Universal Serial Bus)
+CDC (communications device class) for debugging and uploads, and pins AsyncTCP to
 the available core 0. The PIC UART (universal asynchronous receiver/transmitter)
-is explicitly mapped to GPIO37/39 at 9600 baud; USB remains on GPIO19/20.
+opens on GPIO37/39 at 9600 baud after Arduino startup assigns UART0 console
+pins. Both UART initialization and PIC reset run during application setup rather
+than global construction. Native CDC and ROM (read-only memory) USB flashing
+remain on GPIO19/20; firmware debug uses Telnet on port 23. WiFiManager verbose
+serial debug is compiled out on S2 with `WM_NODEBUG`.
 Firmware image packaging
 uses chip `esp32s2` and the S2 bootloader offset `0x1000`.
 
@@ -73,6 +79,18 @@ PSRAM initialization. Capacities remain unchanged. This is a scoped local
 exception to ADR-053's static-buffer rule; S3 buffers remain static. The
 target requires the matching 2 MB PSRAM module: allocation failure aborts,
 with no fallback that could exhaust internal memory.
+
+S2 queue payload storage uses required PSRAM through `xQueueCreateStatic`,
+with queue control structures allocated in internal memory. Capacities and
+value-copy ordering remain unchanged. The three PIC queues release 13,584
+bytes of internal RAM (random-access memory); queues are created during setup and live until restart.
+S3 retains its existing `xQueueCreate` allocation path.
+
+At setup, S2 calls `heap_caps_malloc_extmem_enable(0)` so ordinary allocations
+prefer PSRAM instead of using the SDK (software development kit) default
+4096-byte internal-memory preference. This moves route objects, network buffers
+and response snapshots away from scarce internal memory. Explicit memory capability
+requests remain authoritative; S3 keeps the SDK default policy.
 
 Monitor mode and SAT (Smart Autotune Thermostat) settings retain their current
 defaults and behavior. Passive monitoring is configured through the existing
@@ -114,6 +132,8 @@ Not chosen because the existing Classic PIC path already matches this carrier.
   protocol and network work. Compilation cannot establish runtime headroom.
 - Initial flashing uses a target-specific USB image and a different bootloader
   address from the S3.
+- A failed application boot may require Boot/Reset to enter ROM USB flashing.
+  Native USB CDC remains available during normal operation.
 - S2 operation depends on working external memory, and required buffer
   allocation failures stop the firmware instead of reducing feature capacity.
 
@@ -130,7 +150,7 @@ Not chosen because the existing Classic PIC path already matches this carrier.
 - Incoming PIC traffic could disguise broken transmission to the PIC. Require an actual
   `PR=A` reply and `GW=0` mode readback through the existing command queue.
 - A full image includes LittleFS. Back up settings before flashing and verify
-  configuration, USB operation and passive monitoring after power cycling.
+  configuration, ROM USB flashing and passive monitoring after power cycling.
 
 Acceptance requires the physical checks in the [S2 guide](../hardware/esp32-s2-classic.md),
 including Home Assistant/MQTT telemetry, and an upstream maintainer decision
@@ -153,7 +173,7 @@ before the module can be described as officially supported.
 
 ## References
 
-- Task 1188, local ESP32-S2 Classic adaptation.
+- Tasks 1188 and 1191, local ESP32-S2 Classic adaptation and runtime validation.
 - `platformio.ini:270`, S2 Classic environment inheriting the S3 Classic path.
 - `src/libraries/Platform/src/boards.h:161`, S2 socket map and BLE capability.
 - `src/libraries/Platform/src/platform_esp32.h:102`, required zeroed PSRAM allocator.
